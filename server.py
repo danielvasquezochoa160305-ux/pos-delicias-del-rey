@@ -8,6 +8,7 @@ from datetime import datetime
 from flask import Flask, request, jsonify, send_from_directory, send_file
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+import transferencias
 
 app = Flask(__name__, static_folder='public')
 DB_PATH = os.path.join(os.path.dirname(__file__), 'pos.db')
@@ -307,6 +308,9 @@ def init_db():
             created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
         )""")
 
+        # Tabla de transferencias recibidas (Nequi)
+        transferencias.crear_tablas(conn)
+
         # Agrega columna image si no existe (migración)
         try:
             conn.execute('ALTER TABLE products ADD COLUMN image TEXT DEFAULT NULL')
@@ -354,6 +358,25 @@ def init_db():
         # Migración: agregar category a losses
         try:
             conn.execute("ALTER TABLE losses ADD COLUMN category TEXT NOT NULL DEFAULT ''")
+        except Exception:
+            pass
+
+        # ── Migración: múltiples terminales (Punto de Venta + Cocina) ──
+        # Cada venta, movimiento, caja y comanda queda marcada con su terminal,
+        # para que cada estación funcione por separado.
+        for _tbl in ('sales', 'cash_movements', 'cash_registers', 'comandas'):
+            try:
+                conn.execute(f'ALTER TABLE {_tbl} ADD COLUMN terminal_id INTEGER NOT NULL DEFAULT 1')
+            except Exception:
+                pass
+        # Marca de aceptación de la comanda en el monitor de cocina
+        try:
+            conn.execute('ALTER TABLE comandas ADD COLUMN accepted_at TEXT')
+        except Exception:
+            pass
+        # Segunda terminal: Cocina (también vende y tiene su propia caja)
+        try:
+            conn.execute("INSERT OR IGNORE INTO pos_terminals (id, name, color, icon) VALUES (2, 'Cocina', '#f59e0b', '🍳')")
         except Exception:
             pass
 
@@ -825,6 +848,8 @@ def delete_sale(sid):
         # Quitar devoluciones asociadas (si las hubiera de versiones anteriores)
         conn.execute('DELETE FROM return_items WHERE return_id IN (SELECT id FROM returns WHERE sale_id=?)', (sid,))
         conn.execute('DELETE FROM returns WHERE sale_id=?', (sid,))
+        # Liberar la transferencia con la que se pagó
+        conn.execute('UPDATE transferencias SET sale_id=NULL WHERE sale_id=?', (sid,))
         # Borrar la venta y sus ítems
         conn.execute('DELETE FROM sale_items WHERE sale_id=?', (sid,))
         conn.execute('DELETE FROM sales WHERE id=?', (sid,))
@@ -839,13 +864,25 @@ def create_sale():
 
     subtotal = sum(i['price'] * i['quantity'] for i in items)
     total = subtotal
+    terminal_id = int(d.get('terminal_id') or 1)
 
+    transferencia_id = d.get('transferencia_id')
     with get_db() as conn:
+        if transferencia_id is not None:
+            # Reservarla primero: una transferencia solo puede pagar una venta.
+            reservada = conn.execute(
+                'UPDATE transferencias SET sale_id=0 WHERE id=? AND reconocida=1 AND sale_id IS NULL',
+                (transferencia_id,))
+            if reservada.rowcount == 0:
+                return jsonify({'error': 'Esa transferencia ya se usó en otra venta'}), 409
+
         cur = conn.execute(
-            'INSERT INTO sales (subtotal,total,payment_method,notes) VALUES (?,?,?,?)',
-            (subtotal, total, d.get('payment_method','efectivo'), d.get('notes',''))
+            'INSERT INTO sales (subtotal,total,payment_method,notes,terminal_id) VALUES (?,?,?,?,?)',
+            (subtotal, total, d.get('payment_method','efectivo'), d.get('notes',''), terminal_id)
         )
         sale_id = cur.lastrowid
+        if transferencia_id is not None:
+            conn.execute('UPDATE transferencias SET sale_id=? WHERE id=?', (sale_id, transferencia_id))
 
         for item in items:
             conn.execute(
@@ -860,8 +897,8 @@ def create_sale():
                 )
 
         conn.execute(
-            "INSERT INTO cash_movements (type,amount,description,category) VALUES ('ingreso',?,?,?)",
-            (total, f'Venta #{sale_id}', 'Ventas')
+            "INSERT INTO cash_movements (type,amount,description,category,terminal_id) VALUES ('ingreso',?,?,?,?)",
+            (total, f'Venta #{sale_id}', 'Ventas', terminal_id)
         )
 
         sale = conn.execute('SELECT * FROM sales WHERE id=?', (sale_id,)).fetchone()
@@ -893,8 +930,8 @@ def create_movement():
         return jsonify({'error': 'Tipo, monto y descripción requeridos'}), 400
     with get_db() as conn:
         cur = conn.execute(
-            'INSERT INTO cash_movements (type,amount,description,category) VALUES (?,?,?,?)',
-            (d['type'], d['amount'], d['description'], d.get('category','General'))
+            'INSERT INTO cash_movements (type,amount,description,category,terminal_id) VALUES (?,?,?,?,?)',
+            (d['type'], d['amount'], d['description'], d.get('category','General'), int(d.get('terminal_id') or 1))
         )
         row = conn.execute('SELECT * FROM cash_movements WHERE id=?', (cur.lastrowid,)).fetchone()
     return jsonify(row_to_dict(row))
@@ -974,6 +1011,18 @@ def dashboard():
         """, (today,)).fetchall()
         turnos = rows_to_list(turnos_raw)
 
+        # Desglose de ventas de HOY por terminal (todas las estaciones)
+        por_terminal_raw = conn.execute("""
+            SELECT t.id, t.name, t.icon, t.color,
+                   COUNT(s.id) AS ventas,
+                   COALESCE(SUM(s.total),0) AS total
+            FROM pos_terminals t
+            LEFT JOIN sales s ON s.terminal_id = t.id AND date(s.created_at)=date(?)
+            WHERE t.active=1
+            GROUP BY t.id ORDER BY t.id
+        """, (today,)).fetchall()
+        ventas_por_terminal = rows_to_list(por_terminal_raw)
+
     # Rellenar las 24 horas (0-23) con 0 si no hay datos
     hora_map = {r['hora']: {'ventas': r['ventas'], 'total': r['total']} for r in ventas_hora_raw}
     ventas_por_hora = [
@@ -993,6 +1042,7 @@ def dashboard():
         'ventasSemana': rows_to_list(ventas_semana),
         'ventasPorHora': ventas_por_hora,
         'turnos': turnos,
+        'ventasPorTerminal': ventas_por_terminal,
     })
 
 # ─── REPORTES ────────────────────────────────────────────────────────────────
@@ -1819,22 +1869,28 @@ def report_por_hora():
 @app.route('/api/registers', methods=['GET'])
 def get_registers():
     with get_db() as conn:
-        rows = conn.execute('SELECT * FROM cash_registers ORDER BY opened_at DESC LIMIT 30').fetchall()
+        rows = conn.execute("""
+            SELECT cr.*, COALESCE(t.name, 'Punto de Venta') AS terminal_name
+            FROM cash_registers cr
+            LEFT JOIN pos_terminals t ON t.id = cr.terminal_id
+            ORDER BY cr.opened_at DESC LIMIT 30
+        """).fetchall()
         result = []
         for r in rows:
             d = dict(r)
-            # Desglose de ventas por método de pago en la ventana del turno
+            tid = r['terminal_id']
+            # Desglose de ventas por método de pago en la ventana del turno (de esa terminal)
             if r['closed_at']:
                 sbm_rows = conn.execute(
                     "SELECT payment_method, COALESCE(SUM(total),0) as total, COUNT(*) as count FROM sales "
-                    "WHERE created_at >= ? AND created_at <= ? GROUP BY payment_method",
-                    (r['opened_at'], r['closed_at'])
+                    "WHERE created_at >= ? AND created_at <= ? AND terminal_id=? GROUP BY payment_method",
+                    (r['opened_at'], r['closed_at'], tid)
                 ).fetchall()
             else:
                 sbm_rows = conn.execute(
                     "SELECT payment_method, COALESCE(SUM(total),0) as total, COUNT(*) as count FROM sales "
-                    "WHERE created_at >= ? GROUP BY payment_method",
-                    (r['opened_at'],)
+                    "WHERE created_at >= ? AND terminal_id=? GROUP BY payment_method",
+                    (r['opened_at'], tid)
                 ).fetchall()
             d['sales_by_method'] = {sr['payment_method']: {'total': sr['total'], 'count': sr['count']} for sr in sbm_rows}
             result.append(d)
@@ -1842,47 +1898,55 @@ def get_registers():
 
 @app.route('/api/registers/current', methods=['GET'])
 def get_current_register():
+    terminal_id = int(request.args.get('terminal_id') or 1)
     with get_db() as conn:
-        row = conn.execute("SELECT * FROM cash_registers WHERE status='abierta' ORDER BY opened_at DESC LIMIT 1").fetchone()
+        row = conn.execute(
+            "SELECT * FROM cash_registers WHERE status='abierta' AND terminal_id=? ORDER BY opened_at DESC LIMIT 1",
+            (terminal_id,)).fetchone()
     return jsonify(row_to_dict(row))
 
 @app.route('/api/registers', methods=['POST'])
 def open_register():
     d = request.json or {}
+    terminal_id = int(d.get('terminal_id') or 1)
     with get_db() as conn:
-        # Solo puede haber una caja abierta
-        existing = conn.execute("SELECT id FROM cash_registers WHERE status='abierta'").fetchone()
+        # Solo puede haber una caja abierta POR TERMINAL
+        existing = conn.execute(
+            "SELECT id FROM cash_registers WHERE status='abierta' AND terminal_id=?", (terminal_id,)).fetchone()
         if existing:
-            return jsonify({'error': 'Ya hay una caja abierta'}), 400
+            return jsonify({'error': 'Ya hay una caja abierta en esta terminal'}), 400
         cur = conn.execute(
-            'INSERT INTO cash_registers (opening_balance, notes) VALUES (?,?)',
-            (d.get('opening_balance', 0), d.get('notes', ''))
+            'INSERT INTO cash_registers (opening_balance, notes, terminal_id) VALUES (?,?,?)',
+            (d.get('opening_balance', 0), d.get('notes', ''), terminal_id)
         )
         row = conn.execute('SELECT * FROM cash_registers WHERE id=?', (cur.lastrowid,)).fetchone()
     return jsonify(row_to_dict(row))
 
 @app.route('/api/registers/current/summary', methods=['GET'])
 def current_register_summary():
+    terminal_id = int(request.args.get('terminal_id') or 1)
     with get_db() as conn:
-        reg = conn.execute("SELECT * FROM cash_registers WHERE status='abierta' ORDER BY opened_at DESC LIMIT 1").fetchone()
+        reg = conn.execute(
+            "SELECT * FROM cash_registers WHERE status='abierta' AND terminal_id=? ORDER BY opened_at DESC LIMIT 1",
+            (terminal_id,)).fetchone()
         if not reg:
             return jsonify({'error': 'No hay caja abierta'}), 404
         opened_at = reg['opened_at']
         sales_by_method_rows = conn.execute(
-            "SELECT payment_method, COALESCE(SUM(total),0) as total, COUNT(*) as count FROM sales WHERE created_at >= ? GROUP BY payment_method",
-            (opened_at,)
+            "SELECT payment_method, COALESCE(SUM(total),0) as total, COUNT(*) as count FROM sales WHERE created_at >= ? AND terminal_id=? GROUP BY payment_method",
+            (opened_at, terminal_id)
         ).fetchall()
         mov_in = conn.execute(
-            "SELECT COALESCE(SUM(amount),0) as t FROM cash_movements WHERE type='ingreso' AND description NOT LIKE 'Venta #%' AND created_at >= ?",
-            (opened_at,)
+            "SELECT COALESCE(SUM(amount),0) as t FROM cash_movements WHERE type='ingreso' AND description NOT LIKE 'Venta #%' AND created_at >= ? AND terminal_id=?",
+            (opened_at, terminal_id)
         ).fetchone()
         mov_out = conn.execute(
-            "SELECT COALESCE(SUM(amount),0) as t FROM cash_movements WHERE type='egreso' AND created_at >= ?",
-            (opened_at,)
+            "SELECT COALESCE(SUM(amount),0) as t FROM cash_movements WHERE type='egreso' AND created_at >= ? AND terminal_id=?",
+            (opened_at, terminal_id)
         ).fetchone()
         total_orders = conn.execute(
-            "SELECT COUNT(*) as c, COALESCE(SUM(total),0) as t FROM sales WHERE created_at >= ?",
-            (opened_at,)
+            "SELECT COUNT(*) as c, COALESCE(SUM(total),0) as t FROM sales WHERE created_at >= ? AND terminal_id=?",
+            (opened_at, terminal_id)
         ).fetchone()
         turno_cl = _turno_checklist(reg['notes'])
         cierre_pendiente = _checklist_pendiente(conn, datetime.now().strftime('%Y-%m-%d'), turno_cl)
@@ -1925,18 +1989,19 @@ def close_register(rid):
             }), 400
 
         opened_at = reg['opened_at']
-        # Calcular totales desde apertura
+        tid = reg['terminal_id']
+        # Calcular totales desde apertura (solo de ESTA terminal)
         sales = conn.execute(
-            "SELECT COALESCE(SUM(total),0) as t, COALESCE(SUM(CASE WHEN payment_method='efectivo' THEN total ELSE 0 END),0) as cash_t FROM sales WHERE created_at >= ?",
-            (opened_at,)
+            "SELECT COALESCE(SUM(total),0) as t, COALESCE(SUM(CASE WHEN payment_method='efectivo' THEN total ELSE 0 END),0) as cash_t FROM sales WHERE created_at >= ? AND terminal_id=?",
+            (opened_at, tid)
         ).fetchone()
         mov_in = conn.execute(
-            "SELECT COALESCE(SUM(amount),0) as t FROM cash_movements WHERE type='ingreso' AND description NOT LIKE 'Venta #%' AND created_at >= ?",
-            (opened_at,)
+            "SELECT COALESCE(SUM(amount),0) as t FROM cash_movements WHERE type='ingreso' AND description NOT LIKE 'Venta #%' AND created_at >= ? AND terminal_id=?",
+            (opened_at, tid)
         ).fetchone()
         mov_out = conn.execute(
-            "SELECT COALESCE(SUM(amount),0) as t FROM cash_movements WHERE type='egreso' AND created_at >= ?",
-            (opened_at,)
+            "SELECT COALESCE(SUM(amount),0) as t FROM cash_movements WHERE type='egreso' AND created_at >= ? AND terminal_id=?",
+            (opened_at, tid)
         ).fetchone()
 
         total_sales = sales['t']
@@ -1948,8 +2013,8 @@ def close_register(rid):
         # Ventas agrupadas por método de pago (con total y conteo)
         sales_by_method_rows = conn.execute(
             "SELECT payment_method, COALESCE(SUM(total),0) as total, COUNT(*) as count "
-            "FROM sales WHERE created_at >= ? GROUP BY payment_method",
-            (opened_at,)
+            "FROM sales WHERE created_at >= ? AND terminal_id=? GROUP BY payment_method",
+            (opened_at, tid)
         ).fetchall()
         sales_by_method = {r['payment_method']: {'total': r['total'], 'count': r['count']} for r in sales_by_method_rows}
 
@@ -2044,11 +2109,15 @@ def get_comandas():
     with get_db() as conn:
         if status:
             rows = conn.execute(
-                "SELECT * FROM comandas WHERE status=? ORDER BY created_at DESC", (status,)
+                "SELECT c.*, COALESCE(t.name,'Punto de Venta') AS terminal_name "
+                "FROM comandas c LEFT JOIN pos_terminals t ON t.id=c.terminal_id "
+                "WHERE c.status=? ORDER BY c.created_at ASC", (status,)
             ).fetchall()
         else:
             rows = conn.execute(
-                "SELECT * FROM comandas ORDER BY created_at DESC LIMIT 50"
+                "SELECT c.*, COALESCE(t.name,'Punto de Venta') AS terminal_name "
+                "FROM comandas c LEFT JOIN pos_terminals t ON t.id=c.terminal_id "
+                "ORDER BY c.created_at DESC LIMIT 50"
             ).fetchall()
     result = []
     for r in rows:
@@ -2065,10 +2134,24 @@ def create_comanda():
         return jsonify({'error': 'La comanda no tiene productos'}), 400
     with get_db() as conn:
         cur = conn.execute(
-            "INSERT INTO comandas (customer_name, items, notes) VALUES (?,?,?)",
-            (d.get('customer_name',''), json.dumps(items), d.get('notes',''))
+            "INSERT INTO comandas (customer_name, items, notes, terminal_id) VALUES (?,?,?,?)",
+            (d.get('customer_name',''), json.dumps(items), d.get('notes',''), int(d.get('terminal_id') or 1))
         )
         row = conn.execute('SELECT * FROM comandas WHERE id=?', (cur.lastrowid,)).fetchone()
+    result = dict(row)
+    result['items'] = json.loads(result['items'])
+    return jsonify(result)
+
+@app.route('/api/comandas/<int:cid>/accept', methods=['PUT'])
+def accept_comanda(cid):
+    # El monitor de cocina acepta la comanda: deja de sonar.
+    with get_db() as conn:
+        conn.execute(
+            "UPDATE comandas SET accepted_at = COALESCE(accepted_at, datetime('now','localtime')) WHERE id=?",
+            (cid,))
+        row = conn.execute('SELECT * FROM comandas WHERE id=?', (cid,)).fetchone()
+    if not row:
+        return jsonify({'error': 'Comanda no encontrada'}), 404
     result = dict(row)
     result['items'] = json.loads(result['items'])
     return jsonify(result)
@@ -3177,6 +3260,7 @@ def reset_pos():
                 DELETE FROM journal_entries;
                 DELETE FROM losses;
                 DELETE FROM open_accounts;
+                DELETE FROM transferencias;
                 UPDATE SQLITE_SEQUENCE SET seq=0 WHERE name IN
                     ('sales','sale_items','cash_movements','cash_registers',
                      'comandas','returns','return_items','journal_entries',
@@ -3213,6 +3297,9 @@ with get_db() as conn:
         CREATE INDEX IF NOT EXISTS idx_products_active ON products(active, category);
         CREATE INDEX IF NOT EXISTS idx_comandas_status ON comandas(status);
     """)
+
+app.register_blueprint(transferencias.crear_blueprint(
+    get_db, os.path.join(os.path.dirname(os.path.abspath(__file__)), '.transfer_token')))
 
 if __name__ == '__main__':
     print('\n✅ POS Cafetería corriendo en http://localhost:3000\n')
