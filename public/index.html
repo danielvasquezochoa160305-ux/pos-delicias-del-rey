@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com"/>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
   <link href="https://fonts.googleapis.com/css2?family=Pacifico&family=Barlow+Condensed:wght@400;600;700;800&display=swap" rel="stylesheet"/>
-  <link rel="stylesheet" href="/css/style.css?v=78"/>
+  <link rel="stylesheet" href="/css/style.css?v=80"/>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js"></script>
 </head>
@@ -22,6 +22,26 @@
       <p>Selecciona tu punto de venta</p>
     </div>
     <div class="terminal-grid" id="terminal-grid"></div>
+  </div>
+</div>
+
+<!-- MONITOR DE COCINA (KDS) -->
+<div id="monitor-screen" style="display:none;position:fixed;inset:0;z-index:4000;background:#0f172a;color:#e2e8f0;flex-direction:column">
+  <div style="display:flex;align-items:center;justify-content:space-between;padding:14px 20px;background:#1e293b;border-bottom:2px solid #334155">
+    <div style="display:flex;align-items:center;gap:12px">
+      <span style="font-size:24px">🖥️</span>
+      <strong style="font-size:20px">Monitor de Cocina</strong>
+      <span id="monitor-count" style="background:#ef4444;color:#fff;font-weight:800;border-radius:999px;padding:3px 12px;font-size:14px">0</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px">
+      <button id="monitor-sound-btn" onclick="toggleMonitorSound()" class="btn" style="background:#334155;color:#fff;font-size:15px;padding:10px 14px">🔊 Sonido</button>
+      <button onclick="cerrarMonitor()" class="btn" style="background:#475569;color:#fff;font-size:15px;padding:10px 14px">✕ Salir</button>
+    </div>
+  </div>
+  <div id="monitor-grid" style="flex:1;overflow-y:auto;padding:18px;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:16px;align-content:start"></div>
+  <div id="monitor-empty" style="display:none;position:absolute;inset:0;top:60px;flex-direction:column;align-items:center;justify-content:center;color:#64748b">
+    <span style="font-size:60px">🍽️</span>
+    <span style="font-size:18px;margin-top:10px">Sin comandas pendientes</span>
   </div>
 </div>
 
@@ -411,6 +431,7 @@
   </div>
   <div class="sidebar-footer">
     <button class="sidebar-settings-btn" id="btn-cambiar-terminal" onclick="cambiarTerminal()">🖥️ Cambiar terminal</button>
+    <button class="sidebar-settings-btn" id="btn-voz-transferencias" onclick="alternarVozTransferencias()">🔇 Anunciar transferencias</button>
     <button class="sidebar-settings-btn" id="btn-configuracion" onclick="openSettingsModal()">⚙️ Configuración</button>
     <button class="sidebar-settings-btn" id="btn-reset-pos" onclick="openResetModal()" style="color:#ef4444;border-top:1px solid rgba(239,68,68,0.2);margin-top:4px;padding-top:10px">🔄 Reiniciar POS</button>
   </div>
@@ -455,6 +476,12 @@
         <div class="stat-value" id="dash-balance">$0</div>
         <div class="stat-sub">ventas + ingresos − gastos</div>
       </div>
+    </div>
+
+    <!-- Ventas por estación (terminal) -->
+    <div class="card" style="margin-bottom:20px">
+      <div class="card-title">🏪 Ventas por estación (hoy)</div>
+      <div id="dash-terminales" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px"></div>
     </div>
 
     <!-- Ventas por turno -->
@@ -1583,6 +1610,11 @@
         </div>
       </div>
 
+      <div id="cobro-transferencia-section" class="form-group" style="display:none">
+        <label>Transferencia recibida</label>
+        <div id="cobro-transferencias"></div>
+      </div>
+
       <div class="form-group">
         <label>Notas (opcional)</label>
         <input type="text" id="cobro-notes" class="input" placeholder="Mesa 3, para llevar..."/>
@@ -1891,8 +1923,10 @@
   </div>
 </div>
 
+<div class="transfer-aviso" id="transfer-aviso" role="status"></div>
 <div class="toast" id="toast"></div>
 
-<script src="/js/app.js?v=94"></script>
+<script src="/js/transferencias.js?v=1"></script>
+<script src="/js/app.js?v=95"></script>
 </body>
 </html>

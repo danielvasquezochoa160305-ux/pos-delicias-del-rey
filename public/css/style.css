@@ -1388,3 +1388,19 @@ textarea.input { resize: vertical; }
 .reminder-tareas .rt-item::before { content: '☐'; font-size: 20px; color: var(--primary); flex-shrink: 0; }
 .reminder-btn { width: 100%; padding: 16px; background: var(--primary); color: #fff; border: none; border-radius: 14px; font-size: 18px; font-weight: 800; cursor: pointer; transition: background .15s; }
 .reminder-btn:hover { background: var(--primary-dark); }
+
+/* ═══════════════════════════════════════════════════════
+   TRANSFERENCIAS RECIBIDAS
+═══════════════════════════════════════════════════════ */
+.transfer-aviso { position: fixed; top: 20px; left: 50%; transform: translate(-50%, -20px); background: #059669; color: #fff; padding: 16px 28px; border-radius: var(--radius); font-size: 20px; box-shadow: 0 8px 30px rgba(0,0,0,.25); opacity: 0; pointer-events: none; transition: all .25s; z-index: 19999; }
+.transfer-aviso.show { opacity: 1; transform: translate(-50%, 0); }
+.transfer-aviso strong { font-size: 26px; }
+.transfer-opcion { display: flex; justify-content: space-between; width: 100%; padding: 14px 16px; margin-bottom: 8px; border: 2px solid #d1d5db; border-radius: 12px; background: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+.transfer-opcion.active { border-color: #16a34a; background: #dcfce7; color: #15803d; }
+.transfer-espera { padding: 14px 16px; border-radius: 12px; background: #fef3c7; color: #92400e; font-weight: 600; }
+
+/* Monitor de cocina: pulso de comanda nueva */
+@keyframes monitorPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(239,68,68,0.6); }
+  50% { box-shadow: 0 0 0 10px rgba(239,68,68,0); }
+}

@@ -7,6 +7,7 @@ var _turno = 'manana'; // turno activo: 'manana' | 'tarde'
 var settings = null;   // configuración global del negocio
 
 var _terminal = null;
+function _tid() { return (_terminal && _terminal.id) || 1; }
 
 async function initTerminalScreen() {
   try {
@@ -18,7 +19,12 @@ async function initTerminalScreen() {
 
   _hidePOS();
   document.getElementById('user-screen').style.display = 'flex';
+}
 
+// Construye las tarjetas de estaciones según el rol. Todos ven las estaciones
+// de venta (Punto de Venta, Cocina) y el Monitor de cocina; solo el admin ve
+// Contabilidad y Trabajadores.
+async function renderTerminalGrid() {
   try {
     const terminals = await api('GET', '/api/terminals');
     const termCards = terminals.map(t => `
@@ -27,19 +33,27 @@ async function initTerminalScreen() {
         <span class="terminal-card-icon">${t.icon}</span>
         <div class="terminal-card-name">${t.name}</div>
       </div>`).join('');
-    const contCard = `
-      <div class="terminal-card" onclick="document.getElementById('terminal-screen').style.display='none';openMonthSelector()">
-        <span class="terminal-card-dot" style="background:#8b5cf6"></span>
-        <span class="terminal-card-icon">📒</span>
-        <div class="terminal-card-name">Contabilidad</div>
+    const monitorCard = `
+      <div class="terminal-card" onclick="abrirMonitorCocina()">
+        <span class="terminal-card-dot" style="background:#ef4444"></span>
+        <span class="terminal-card-icon">🖥️</span>
+        <div class="terminal-card-name">Monitor cocina</div>
       </div>`;
-    const workersCard = `
-      <div class="terminal-card" onclick="document.getElementById('terminal-screen').style.display='none';openWorkersScreen()">
-        <span class="terminal-card-dot" style="background:#f59e0b"></span>
-        <span class="terminal-card-icon">👷</span>
-        <div class="terminal-card-name">Trabajadores</div>
-      </div>`;
-    document.getElementById('terminal-grid').innerHTML = termCards + contCard + workersCard;
+    let adminCards = '';
+    if (_userRole === 'admin') {
+      adminCards = `
+        <div class="terminal-card" onclick="document.getElementById('terminal-screen').style.display='none';openMonthSelector()">
+          <span class="terminal-card-dot" style="background:#8b5cf6"></span>
+          <span class="terminal-card-icon">📒</span>
+          <div class="terminal-card-name">Contabilidad</div>
+        </div>
+        <div class="terminal-card" onclick="document.getElementById('terminal-screen').style.display='none';openWorkersScreen()">
+          <span class="terminal-card-dot" style="background:#f59e0b"></span>
+          <span class="terminal-card-icon">👷</span>
+          <div class="terminal-card-name">Trabajadores</div>
+        </div>`;
+    }
+    document.getElementById('terminal-grid').innerHTML = termCards + monitorCard + adminCards;
   } catch(e) { console.error(e); }
 }
 
@@ -121,22 +135,9 @@ async function pinConfirm() {
   if (_pinBuffer === correctPin) {
     _userRole = _pinRole;
     document.getElementById('pin-screen').style.display = 'none';
-    if (_userRole === 'worker') {
-      // Trabajador entra directo al Punto de Venta sin pasar por selección de terminal
-      const firstTerminal = (await api('GET', '/api/terminals').catch(()=>[]))[0];
-      if (firstTerminal) _terminal = firstTerminal;
-      _showPOS();
-      applyRolePermissions();
-      actualizarBadgeTurno();
-      initNovedades();
-      document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
-      document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-      document.querySelector('.nav-item[data-page="pos"]')?.classList.add('active');
-      document.getElementById('page-pos')?.classList.add('active');
-      loadPOS();
-    } else {
-      document.getElementById('terminal-screen').style.display = 'flex';
-    }
+    // Tanto admin como trabajador eligen estación (Punto de venta / Cocina / Monitor)
+    await renderTerminalGrid();
+    document.getElementById('terminal-screen').style.display = 'flex';
   } else {
     document.getElementById('pin-error').textContent = '❌ Contraseña incorrecta';
     const dots = document.getElementById('pin-dots');
@@ -165,6 +166,104 @@ function cambiarTerminal() {
   _hidePOS();
   document.getElementById('terminal-screen').style.display = 'none';
   document.getElementById('user-screen').style.display = 'flex';
+}
+
+// ═══════════════════════════════════════════════════════
+//  MONITOR DE COCINA (KDS)
+// ═══════════════════════════════════════════════════════
+let _monitorTimer = null, _monitorBeepTimer = null, _monitorSoundOn = true;
+let _monitorAudioCtx = null, _monitorComandas = [];
+
+function abrirMonitorCocina() {
+  document.getElementById('terminal-screen').style.display = 'none';
+  document.getElementById('monitor-screen').style.display = 'flex';
+  try { _monitorAudioCtx = _monitorAudioCtx || new (window.AudioContext || window.webkitAudioContext)(); _monitorAudioCtx.resume(); } catch (e) {}
+  pollMonitor();
+  if (_monitorTimer) clearInterval(_monitorTimer);
+  _monitorTimer = setInterval(pollMonitor, 4000);
+}
+
+function cerrarMonitor() {
+  document.getElementById('monitor-screen').style.display = 'none';
+  if (_monitorTimer) { clearInterval(_monitorTimer); _monitorTimer = null; }
+  stopMonitorBeep();
+  renderTerminalGrid();
+  document.getElementById('terminal-screen').style.display = 'flex';
+}
+
+async function pollMonitor() {
+  try {
+    _monitorComandas = (await api('GET', '/api/comandas?status=pendiente')) || [];
+    renderMonitor();
+  } catch (e) { console.error('monitor:', e); }
+}
+
+function renderMonitor() {
+  const grid = document.getElementById('monitor-grid');
+  const empty = document.getElementById('monitor-empty');
+  document.getElementById('monitor-count').textContent = _monitorComandas.length;
+  if (!_monitorComandas.length) {
+    grid.innerHTML = ''; empty.style.display = 'flex'; stopMonitorBeep(); return;
+  }
+  empty.style.display = 'none';
+  grid.innerHTML = _monitorComandas.map(c => {
+    const nueva = !c.accepted_at;
+    const hora = new Date(String(c.created_at).replace(' ', 'T')).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' });
+    const items = (c.items || []).map(i => `<div style="display:flex;gap:8px;font-size:17px;padding:3px 0"><span style="font-weight:800;color:#fbbf24">${i.quantity}×</span><span>${i.product_name}</span></div>`).join('');
+    const notas = c.notes ? `<div style="font-size:13px;color:#93c5fd;margin-top:6px">${c.notes}</div>` : '';
+    return `
+      <div style="background:${nueva ? '#7f1d1d' : '#166534'};border:2px solid ${nueva ? '#ef4444' : '#22c55e'};border-radius:14px;padding:14px;display:flex;flex-direction:column;${nueva ? 'animation:monitorPulse 1s infinite' : ''}">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+          <strong style="font-size:18px">#${c.id}${c.customer_name ? ' · ' + c.customer_name : ''}</strong>
+          <span style="font-size:12px;opacity:.8">${hora}</span>
+        </div>
+        <div style="font-size:11px;text-transform:uppercase;letter-spacing:1px;opacity:.7;margin-bottom:8px">${c.terminal_name || ''}</div>
+        <div style="flex:1">${items}${notas}</div>
+        <div style="margin-top:12px">
+          ${nueva
+            ? `<button onclick="aceptarComandaMonitor(${c.id})" class="btn" style="width:100%;background:#22c55e;color:#06220f;font-weight:800;font-size:16px;padding:12px">✓ Aceptar</button>`
+            : `<button onclick="listoComandaMonitor(${c.id})" class="btn" style="width:100%;background:#3b82f6;color:#fff;font-weight:800;font-size:16px;padding:12px">🍽 Listo</button>`}
+        </div>
+      </div>`;
+  }).join('');
+  const hayNuevas = _monitorComandas.some(c => !c.accepted_at);
+  if (hayNuevas && _monitorSoundOn) startMonitorBeep(); else stopMonitorBeep();
+}
+
+function startMonitorBeep() {
+  if (_monitorBeepTimer) return;
+  monitorBeepOnce();
+  _monitorBeepTimer = setInterval(monitorBeepOnce, 1800);
+}
+function stopMonitorBeep() {
+  if (_monitorBeepTimer) { clearInterval(_monitorBeepTimer); _monitorBeepTimer = null; }
+}
+function monitorBeepOnce() {
+  if (!_monitorSoundOn) return;
+  try {
+    const ctx = _monitorAudioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    _monitorAudioCtx = ctx;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'square'; o.frequency.value = 880;
+    o.connect(g); g.connect(ctx.destination);
+    g.gain.setValueAtTime(0.0001, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.35);
+    o.start(); o.stop(ctx.currentTime + 0.37);
+  } catch (e) {}
+}
+function toggleMonitorSound() {
+  _monitorSoundOn = !_monitorSoundOn;
+  document.getElementById('monitor-sound-btn').textContent = _monitorSoundOn ? '🔊 Sonido' : '🔇 Silencio';
+  if (!_monitorSoundOn) stopMonitorBeep(); else renderMonitor();
+}
+async function aceptarComandaMonitor(id) {
+  try { await api('PUT', `/api/comandas/${id}/accept`); stopMonitorBeep(); await pollMonitor(); }
+  catch (e) { toast(e.message, 'error'); }
+}
+async function listoComandaMonitor(id) {
+  try { await api('PUT', `/api/comandas/${id}/status`, { status: 'entregado' }); await pollMonitor(); }
+  catch (e) { toast(e.message, 'error'); }
 }
 
 function seleccionarTurnoBtn(btn, turno) {
@@ -349,6 +448,9 @@ async function loadDashboard(silent = false) {
     // Gráfico ventas por día del mes (solo la primera vez; el refresco en vivo no lo repite)
     if (!_diaChart) loadDailyMonthChart();
 
+    // Ventas por estación (terminal)
+    renderTerminalesDash(d.ventasPorTerminal || []);
+
     // Ventas por turno
     renderTurnos(d.turnos || []);
 
@@ -389,6 +491,26 @@ function _horaCorta(s) {
   if (!s) return '';
   try { return new Date(String(s).replace(' ', 'T')).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' }); }
   catch { return ''; }
+}
+
+function renderTerminalesDash(terminales) {
+  const cont = document.getElementById('dash-terminales');
+  if (!cont) return;
+  if (!terminales.length) { cont.innerHTML = '<div class="empty-state" style="padding:16px;color:#64748b">Sin estaciones</div>'; return; }
+  const total = terminales.reduce((s, t) => s + (t.total || 0), 0);
+  cont.innerHTML = terminales.map(t => `
+    <div style="border:2px solid ${t.color || '#3b82f6'};border-radius:14px;padding:14px;background:#fff">
+      <div style="display:flex;align-items:center;gap:8px;font-weight:800;font-size:15px">
+        <span style="font-size:20px">${t.icon || '🛒'}</span> ${t.name}
+      </div>
+      <div style="font-size:26px;font-weight:900;color:${t.color || '#3b82f6'};margin-top:8px">${fmt(t.total || 0)}</div>
+      <div style="font-size:13px;color:var(--text-muted);margin-top:2px">${t.ventas || 0} venta${(t.ventas || 0) !== 1 ? 's' : ''}</div>
+    </div>`).join('') + `
+    <div style="border:2px dashed #cbd5e1;border-radius:14px;padding:14px;background:#f8fafc">
+      <div style="font-weight:800;font-size:15px">➕ TOTAL</div>
+      <div style="font-size:26px;font-weight:900;color:#16a34a;margin-top:8px">${fmt(total)}</div>
+      <div style="font-size:13px;color:var(--text-muted);margin-top:2px">todas las estaciones</div>
+    </div>`;
 }
 
 function renderTurnos(turnos) {
@@ -741,7 +863,7 @@ function getCatEmoji(cat) {
 async function loadPOS() {
   // Verificar estado de caja
   try {
-    const reg = await api('GET', '/api/registers/current');
+    const reg = await api('GET', `/api/registers/current?terminal_id=${_tid()}`);
     setPOSLock(!reg);
   } catch { setPOSLock(true); }
 
@@ -1102,6 +1224,7 @@ function openCobroModal() {
     `<button class="cobro-quick-btn" onclick="setCobroAmount(${a})">${fmt(a)}</button>`
   ).join('');
 
+  actualizarCobroTransferencia();
   openModal('modal-cobro');
   setTimeout(() => document.getElementById('cobro-recibido').focus(), 100);
 }
@@ -1128,6 +1251,7 @@ function selectPayMethod(btn) {
   btn.classList.add('active');
   const isEfectivo = btn.dataset.method === 'efectivo';
   document.getElementById('cobro-efectivo-section').style.display = isEfectivo ? 'block' : 'none';
+  actualizarCobroTransferencia();
 }
 
 function calcCobroChange() {
@@ -1151,6 +1275,9 @@ async function confirmCobro() {
   if (payment_method === 'efectivo' && received > 0 && received < total) {
     toast('El monto recibido es menor al total', 'error'); return;
   }
+  const transferencia_id = payment_method === 'transferencia' ? transferenciaElegida() : undefined;
+  if (payment_method === 'transferencia' && !transferencia_id && transferenciasActivas() &&
+      !confirm(`No hay una transferencia seleccionada por ${fmt(total)}. ¿Registrar la venta sin confirmar el pago?`)) return;
   const vuelto = (payment_method === 'efectivo' && received > 0) ? Math.max(0, received - total) : 0;
 
   try {
@@ -1165,7 +1292,7 @@ async function confirmCobro() {
     const _clienteNombre = document.getElementById('tab-cliente')?.querySelector('input')?.value.trim() || '';
     const _cartSnapshot = [...cart];
 
-    const sale = await api('POST', '/api/sales', { items: cart, payment_method, notes });
+    const sale = await api('POST', '/api/sales', { items: cart, payment_method, notes, transferencia_id, terminal_id: _tid() });
     currentSaleForPrint = sale;
     closeModal('modal-cobro');
 
@@ -1175,7 +1302,8 @@ async function confirmCobro() {
       const comanda = await api('POST', '/api/comandas', {
         items: _cartSnapshot.map(i => ({ product_name: i.product_name, quantity: i.quantity })),
         customer_name: _clienteNombre,
-        notes: comNotes
+        notes: comNotes,
+        terminal_id: _tid()
       });
       currentComandaForPrint = comanda;
       updateComandaBadge();
@@ -1633,7 +1761,7 @@ async function saveMovement() {
   const category = document.getElementById('mov-cat').value.trim() || 'General';
   if (!description || !amount || amount <= 0) { toast('Completa todos los campos', 'error'); return; }
   try {
-    await api('POST', '/api/movements', { type, amount, description, category });
+    await api('POST', '/api/movements', { type, amount, description, category, terminal_id: _tid() });
     closeModal('modal-movement');
     toast('Movimiento registrado', 'success');
     loadMovements();
@@ -1979,6 +2107,7 @@ async function createComanda() {
       items: cart.map(i => ({ product_name: i.product_name, quantity: i.quantity })),
       customer_name,
       notes,
+      terminal_id: _tid(),
     });
     currentComandaForPrint = comanda;
     toast(`Comanda #${comanda.id} enviada a cocina`, 'success');
@@ -2120,7 +2249,7 @@ let currentRegister = null;
 
 async function loadRegisterStatus() {
   try {
-    const reg = await api('GET', '/api/registers/current');
+    const reg = await api('GET', `/api/registers/current?terminal_id=${_tid()}`);
     currentRegister = reg;
     renderRegisterBanner(reg);
   } catch { renderRegisterBanner(null); }
@@ -2202,7 +2331,7 @@ async function confirmarApertura() {
   const responsable = activeBtn ? activeBtn.textContent.trim() : '';
   const notes = [turnoLabel, responsable, userNotes].filter(Boolean).join(' — ');
   try {
-    const reg = await api('POST', '/api/registers', { opening_balance, notes });
+    const reg = await api('POST', '/api/registers', { opening_balance, notes, terminal_id: _tid() });
     currentRegister = reg;
     _billetesConteos.apertura = {};  // limpiar la calculadora para la próxima apertura
     closeModal('modal-apertura');
@@ -2243,7 +2372,7 @@ async function prepararCierre() {
   if (!currentRegister) { toast('No hay caja abierta', 'error'); return; }
   _billetesConteos.cierre = {};  // nuevo cierre: la calculadora arranca en cero
   try {
-    const summary = await api('GET', '/api/registers/current/summary');
+    const summary = await api('GET', `/api/registers/current/summary?terminal_id=${_tid()}`);
     // No dejar cerrar hasta completar el checklist del turno
     const pend = summary.cierre_pendiente || [];
     if (pend.length) {
