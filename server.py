@@ -379,6 +379,20 @@ def init_db():
             conn.execute("INSERT OR IGNORE INTO pos_terminals (id, name, color, icon) VALUES (2, 'Cocina', '#f59e0b', '🍳')")
         except Exception:
             pass
+        # Ingreso de productos: lo que baja de cocina al punto de venta (suma al stock)
+        try:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS ingresos_productos (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    product_id INTEGER,
+                    product_name TEXT NOT NULL,
+                    quantity INTEGER NOT NULL,
+                    terminal_id INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+                )
+            """)
+        except Exception:
+            pass
 
         # Seed aseo semanal (solo si la tabla está vacía)
         if conn.execute('SELECT COUNT(*) FROM aseo_items').fetchone()[0] == 0:
@@ -2155,6 +2169,40 @@ def accept_comanda(cid):
     result = dict(row)
     result['items'] = json.loads(result['items'])
     return jsonify(result)
+
+@app.route('/api/ingresos-productos', methods=['GET'])
+def get_ingresos_productos():
+    with get_db() as conn:
+        rows = conn.execute("""
+            SELECT ip.*, COALESCE(t.name,'Punto de Venta') AS terminal_name
+            FROM ingresos_productos ip
+            LEFT JOIN pos_terminals t ON t.id = ip.terminal_id
+            ORDER BY ip.created_at DESC LIMIT 100
+        """).fetchall()
+    return jsonify(rows_to_list(rows))
+
+@app.route('/api/ingresos-productos', methods=['POST'])
+def create_ingreso_producto():
+    d = request.json or {}
+    product_id = d.get('product_id')
+    quantity = int(d.get('quantity') or 0)
+    terminal_id = int(d.get('terminal_id') or 1)
+    if not product_id or quantity <= 0:
+        return jsonify({'error': 'Producto y cantidad son obligatorios'}), 400
+    with get_db() as conn:
+        prod = conn.execute('SELECT * FROM products WHERE id=?', (product_id,)).fetchone()
+        if not prod:
+            return jsonify({'error': 'Producto no encontrado'}), 404
+        # Suma al stock (salvo stock infinito)
+        if not prod['infinite_stock']:
+            conn.execute('UPDATE products SET stock = stock + ? WHERE id=?', (quantity, product_id))
+        conn.execute(
+            'INSERT INTO ingresos_productos (product_id, product_name, quantity, terminal_id) VALUES (?,?,?,?)',
+            (product_id, prod['name'], quantity, terminal_id)
+        )
+        new_stock = conn.execute('SELECT stock, infinite_stock FROM products WHERE id=?', (product_id,)).fetchone()
+    return jsonify({'ok': True, 'product_name': prod['name'], 'added': quantity,
+                    'stock': new_stock['stock'], 'infinite_stock': bool(new_stock['infinite_stock'])})
 
 @app.route('/api/comandas/<int:cid>/status', methods=['PUT'])
 def update_comanda_status(cid):

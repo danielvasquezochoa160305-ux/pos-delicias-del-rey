@@ -266,6 +266,58 @@ async function listoComandaMonitor(id) {
   catch (e) { toast(e.message, 'error'); }
 }
 
+// ═══════════════════════════════════════════════════════
+//  INGRESO DE PRODUCTOS (lo que baja de cocina → suma al stock)
+// ═══════════════════════════════════════════════════════
+async function initIngresosPage() {
+  try {
+    const prods = await api('GET', '/api/products');
+    const sel = document.getElementById('ingreso-producto');
+    if (sel) {
+      sel.innerHTML = '<option value="">— Elige un producto —</option>' +
+        prods.filter(p => p.active).map(p => `<option value="${p.id}">${p.name}</option>`).join('');
+    }
+    document.getElementById('ingreso-cantidad').value = '';
+    loadIngresos();
+  } catch (e) { console.error('ingresos:', e); }
+}
+
+async function loadIngresos() {
+  try {
+    const rows = await api('GET', '/api/ingresos-productos');
+    const tbody = document.querySelector('#ingresos-table tbody');
+    if (!tbody) return;
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="4" class="empty-state" style="padding:18px;color:#64748b">Aún no hay ingresos registrados</td></tr>';
+      return;
+    }
+    tbody.innerHTML = rows.map(r => `
+      <tr>
+        <td>${fmtDate(r.created_at)}</td>
+        <td><strong>${r.product_name}</strong></td>
+        <td>+${r.quantity}</td>
+        <td>${r.terminal_name || ''}</td>
+      </tr>`).join('');
+  } catch (e) { console.error(e); }
+}
+
+async function registrarIngresoProducto() {
+  const product_id = parseInt(document.getElementById('ingreso-producto').value) || 0;
+  const quantity = parseInt(document.getElementById('ingreso-cantidad').value) || 0;
+  if (!product_id) { toast('Elige un producto', 'error'); return; }
+  if (quantity <= 0) { toast('Pon una cantidad válida', 'error'); return; }
+  try {
+    const res = await api('POST', '/api/ingresos-productos', { product_id, quantity, terminal_id: _tid() });
+    const stockMsg = res.infinite_stock ? '' : ` · stock ahora: ${res.stock}`;
+    toast(`✅ +${res.added} ${res.product_name}${stockMsg}`, 'success');
+    document.getElementById('ingreso-cantidad').value = '';
+    document.getElementById('ingreso-producto').value = '';
+    loadIngresos();
+    // refrescar cache de productos para que el POS tenga el stock nuevo
+    try { allProducts = await api('GET', '/api/products'); } catch (e) {}
+  } catch (e) { toast(e.message, 'error'); }
+}
+
 function seleccionarTurnoBtn(btn, turno) {
   _turno = turno;
   document.querySelectorAll('#turno-btn-manana, #turno-btn-tarde').forEach(b => b.classList.remove('active'));
@@ -366,6 +418,7 @@ document.querySelectorAll('.nav-item').forEach(item => {
     if (page === 'tasks') loadTasks();
     if (page === 'checklist') initChecklistPage();
     if (page === 'reception') initRecepcionPage();
+    if (page === 'ingresos') initIngresosPage();
   });
 });
 

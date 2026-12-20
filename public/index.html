@@ -398,6 +398,9 @@
     <li class="nav-item" data-page="pos">
       <span class="nav-icon">🛒</span> Punto de Venta
     </li>
+    <li class="nav-item" data-page="ingresos" id="nav-ingresos">
+      <span class="nav-icon">⬇️</span> Ingreso de productos
+    </li>
     <li class="nav-item" data-page="sales">
       <span class="nav-icon">🧾</span> Ventas
     </li>
@@ -1104,6 +1107,32 @@
   </section>
 
   <!-- ═══════════════ RECEPCIÓN DE INSUMOS ═══════════════ -->
+  <section id="page-ingresos" class="page">
+    <div class="page-header">
+      <h1>⬇️ Ingreso de productos</h1>
+    </div>
+    <p class="rec-intro">Registra lo que baja de cocina al punto de venta. La cantidad se <strong>suma al inventario</strong> para poder venderlo.</p>
+    <div class="card" style="margin-bottom:20px;max-width:560px">
+      <div class="card-title">Registrar ingreso de cocina</div>
+      <div class="form-group">
+        <label>Producto</label>
+        <select id="ingreso-producto" class="input"></select>
+      </div>
+      <div class="form-group">
+        <label>Cantidad que bajó</label>
+        <input type="number" id="ingreso-cantidad" class="input" min="1" step="1" placeholder="Ej: 20"/>
+      </div>
+      <button class="btn btn-primary btn-lg" style="width:100%;padding:14px;font-size:17px" onclick="registrarIngresoProducto()">⬇️ Registrar ingreso</button>
+    </div>
+    <div class="card">
+      <div class="card-title">Últimos ingresos</div>
+      <table class="data-table" id="ingresos-table">
+        <thead><tr><th>Fecha</th><th>Producto</th><th>Cantidad</th><th>Estación</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
   <section id="page-reception" class="page">
     <div class="page-header">
       <h1>📥 Recepción de insumos</h1>
@@ -1927,6 +1956,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="/js/transferencias.js?v=1"></script>
-<script src="/js/app.js?v=95"></script>
+<script src="/js/app.js?v=96"></script>
 </body>
 </html>
