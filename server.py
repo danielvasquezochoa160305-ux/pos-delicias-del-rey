@@ -379,14 +379,15 @@ def init_db():
             conn.execute("INSERT OR IGNORE INTO pos_terminals (id, name, color, icon) VALUES (2, 'Cocina', '#f59e0b', '🍳')")
         except Exception:
             pass
-        # Producto Desayuno (personalizable) en la categoría Desayunos
-        try:
-            if conn.execute("SELECT COUNT(*) FROM products WHERE name='Desayuno'").fetchone()[0] == 0:
-                conn.execute(
-                    "INSERT INTO products (name, category, price, infinite_stock, active, unit) "
-                    "VALUES ('Desayuno', 'Desayunos', 12000, 1, 1, 'unidad')")
-        except Exception:
-            pass
+        # Productos personalizables (se crean una sola vez si no existen)
+        for _pname, _pcat, _pprice in [('Desayuno', 'Desayunos', 12000), ('Jugo', 'Jugos', 6000)]:
+            try:
+                if conn.execute("SELECT COUNT(*) FROM products WHERE name=?", (_pname,)).fetchone()[0] == 0:
+                    conn.execute(
+                        "INSERT INTO products (name, category, price, infinite_stock, active, unit) "
+                        "VALUES (?, ?, ?, 1, 1, 'unidad')", (_pname, _pcat, _pprice))
+            except Exception:
+                pass
         # Ingreso de productos: lo que baja de cocina al punto de venta (suma al stock)
         try:
             conn.execute("""

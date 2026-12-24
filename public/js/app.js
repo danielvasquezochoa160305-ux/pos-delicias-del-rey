@@ -1011,8 +1011,8 @@ function showProdInfo(id) {
 function addToCart(productId) {
   const product = allProducts.find(p => p.id === productId);
   if (!product) return;
-  // Productos de la categoría Desayunos se personalizan antes de agregar
-  if (product.category === 'Desayunos') { openDesayunoModal(product); return; }
+  // Productos de categorías personalizables (Desayunos, Jugos…) abren su modal
+  if (PERSONALIZABLES[product.category]) { openPersonalizarModal(product); return; }
   const existing = cart.find(i => i.product_id === productId && !i.detalle);
   if (existing) {
     existing.quantity++;
@@ -1023,42 +1023,68 @@ function addToCart(productId) {
   scheduleAccountSave();
 }
 
-// ─── Desayuno personalizable ──────────────────────────
-const DESAYUNO_OPC = {
-  mantequilla: { titulo: 'Mantequilla', def: 'con', opciones: [
-    { k: 'con', label: 'Con mantequilla', extra: 0 }, { k: 'sin', label: 'Sin mantequilla', extra: 0 } ] },
-  huevo: { titulo: 'Huevo', def: 'normal', opciones: [
-    { k: 'normal', label: 'Huevo normal', extra: 0 }, { k: 'alino', label: 'Huevo con aliño', extra: 0 } ] },
-  queso: { titulo: 'Queso', def: 'con', opciones: [
-    { k: 'con', label: 'Con queso', extra: 0 }, { k: 'sin', label: 'Sin queso', extra: 0 } ] },
-  bebida: { titulo: 'Bebida', def: 'americano', opciones: [
-    { k: 'americano', label: 'Americano', extra: 0 },
-    { k: 'cafe_leche', label: 'Café en leche', extra: 0 },
-    { k: 'chocolate', label: 'Chocolate', extra: 500 },
-    { k: 'chocolate_leche', label: 'Chocolate en leche', extra: 1000 },
-    { k: 'capuccino', label: 'Capuccino', extra: 1000 },
-    { k: 'capuccino_sabor', label: 'Capuccino de sabor', extra: 1500 } ] },
+// ─── Productos personalizables (por categoría) ─────────
+// Cada categoría puede tener grupos de opciones; algunas opciones suman al precio.
+const PERSONALIZABLES = {
+  'Desayunos': {
+    titulo: '🍳 Personalizar desayuno',
+    grupos: {
+      mantequilla: { titulo: 'Mantequilla', def: 'con', opciones: [
+        { k: 'con', label: 'Con mantequilla', extra: 0 }, { k: 'sin', label: 'Sin mantequilla', extra: 0 } ] },
+      huevo: { titulo: 'Huevo', def: 'normal', opciones: [
+        { k: 'normal', label: 'Huevo normal', extra: 0 }, { k: 'alino', label: 'Huevo con aliño', extra: 0 } ] },
+      queso: { titulo: 'Queso', def: 'con', opciones: [
+        { k: 'con', label: 'Con queso', extra: 0 }, { k: 'sin', label: 'Sin queso', extra: 0 } ] },
+      bebida: { titulo: 'Bebida', def: 'americano', opciones: [
+        { k: 'americano', label: 'Americano', extra: 0 },
+        { k: 'cafe_leche', label: 'Café en leche', extra: 0 },
+        { k: 'chocolate', label: 'Chocolate', extra: 500 },
+        { k: 'chocolate_leche', label: 'Chocolate en leche', extra: 1000 },
+        { k: 'capuccino', label: 'Capuccino', extra: 1000 },
+        { k: 'capuccino_sabor', label: 'Capuccino de sabor', extra: 1500 } ] },
+    }
+  },
+  'Jugos': {
+    titulo: '🥤 Personalizar jugo',
+    grupos: {
+      sabor: { titulo: 'Sabor', def: 'mora', opciones: [
+        { k: 'mora', label: 'Mora', extra: 0 },
+        { k: 'maracuya', label: 'Maracuyá', extra: 0 },
+        { k: 'guanabana', label: 'Guanábana', extra: 0 },
+        { k: 'mango', label: 'Mango', extra: 0 },
+        { k: 'fresa', label: 'Fresa', extra: 0 } ] },
+      azucar: { titulo: 'Azúcar', def: 'con', opciones: [
+        { k: 'con', label: 'Con azúcar', extra: 0 }, { k: 'sin', label: 'Sin azúcar', extra: 0 } ] },
+      base: { titulo: 'Preparación', def: 'agua', opciones: [
+        { k: 'agua', label: 'En agua', extra: 0 }, { k: 'leche', label: 'En leche', extra: 1000 } ] },
+    }
+  },
 };
-let _desayunoProd = null, _desayunoSel = {};
 
-function openDesayunoModal(product) {
-  _desayunoProd = product;
-  _desayunoSel = {};
-  for (const g in DESAYUNO_OPC) _desayunoSel[g] = DESAYUNO_OPC[g].def;
-  renderDesayunoOpts();
+let _persProd = null, _persCfg = null, _persSel = {};
+
+function openPersonalizarModal(product) {
+  _persProd = product;
+  _persCfg = PERSONALIZABLES[product.category];
+  if (!_persCfg) return;
+  _persSel = {};
+  for (const g in _persCfg.grupos) _persSel[g] = _persCfg.grupos[g].def;
+  const h = document.getElementById('modal-pers-title');
+  if (h) h.textContent = _persCfg.titulo;
+  renderPersOpts();
   openModal('modal-desayuno');
 }
 
-function renderDesayunoOpts() {
+function renderPersOpts() {
   const body = document.getElementById('modal-desayuno-body');
-  if (!body) return;
-  body.innerHTML = Object.entries(DESAYUNO_OPC).map(([g, cfg]) => `
+  if (!body || !_persCfg) return;
+  body.innerHTML = Object.entries(_persCfg.grupos).map(([g, cfg]) => `
     <div style="margin-bottom:18px">
       <div style="font-weight:800;margin-bottom:8px;font-size:15px">${cfg.titulo}</div>
       <div style="display:flex;flex-wrap:wrap;gap:8px">
         ${cfg.opciones.map(o => {
-          const act = _desayunoSel[g] === o.k;
-          return `<button onclick="selDesayuno('${g}','${o.k}')"
+          const act = _persSel[g] === o.k;
+          return `<button onclick="selPers('${g}','${o.k}')"
             style="flex:1;min-width:130px;padding:12px 10px;border-radius:12px;cursor:pointer;font-weight:700;font-size:14px;
                    border:2px solid ${act ? 'var(--primary)' : 'var(--border)'};
                    background:${act ? 'var(--primary)' : '#fff'};color:${act ? '#fff' : 'var(--text)'}">
@@ -1067,43 +1093,48 @@ function renderDesayunoOpts() {
         }).join('')}
       </div>
     </div>`).join('');
-  actualizarTotalDesayuno();
+  actualizarTotalPers();
 }
 
-function selDesayuno(grupo, k) {
-  _desayunoSel[grupo] = k;
-  renderDesayunoOpts();
+function selPers(grupo, k) {
+  _persSel[grupo] = k;
+  renderPersOpts();
 }
 
-function _desayunoExtra() {
-  const beb = DESAYUNO_OPC.bebida.opciones.find(o => o.k === _desayunoSel.bebida);
-  return beb ? beb.extra : 0;
+function _persExtra() {
+  let extra = 0;
+  for (const g in _persCfg.grupos) {
+    const o = _persCfg.grupos[g].opciones.find(x => x.k === _persSel[g]);
+    if (o) extra += o.extra || 0;
+  }
+  return extra;
 }
 
-function actualizarTotalDesayuno() {
-  const total = (_desayunoProd ? _desayunoProd.price : 12000) + _desayunoExtra();
+function actualizarTotalPers() {
+  const total = (_persProd ? _persProd.price : 0) + _persExtra();
   const el = document.getElementById('des-total');
   if (el) el.textContent = fmt(total);
 }
 
-function _desayunoDetalle() {
-  const lbl = (g) => DESAYUNO_OPC[g].opciones.find(o => o.k === _desayunoSel[g])?.label || '';
-  return `${lbl('mantequilla')}, ${lbl('huevo')}, ${lbl('queso')}, Bebida: ${lbl('bebida')}`;
+function _persDetalle() {
+  return Object.keys(_persCfg.grupos).map(g =>
+    _persCfg.grupos[g].opciones.find(o => o.k === _persSel[g])?.label || ''
+  ).filter(Boolean).join(', ');
 }
 
 function confirmarDesayuno() {
-  if (!_desayunoProd) return;
-  const price = _desayunoProd.price + _desayunoExtra();
+  if (!_persProd) return;
+  const price = _persProd.price + _persExtra();
   cart.push({
-    product_id: _desayunoProd.id,
-    product_name: _desayunoProd.name,
+    product_id: _persProd.id,
+    product_name: _persProd.name,
     price, originalPrice: price, quantity: 1,
-    detalle: _desayunoDetalle()
+    detalle: _persDetalle()
   });
   closeModal('modal-desayuno');
   renderCart();
   scheduleAccountSave();
-  toast('Desayuno agregado ✓', 'success');
+  toast(`${_persProd.name} agregado ✓`, 'success');
 }
 
 function changeQty(idx, delta) {
