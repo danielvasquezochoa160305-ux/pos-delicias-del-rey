@@ -1011,7 +1011,9 @@ function showProdInfo(id) {
 function addToCart(productId) {
   const product = allProducts.find(p => p.id === productId);
   if (!product) return;
-  const existing = cart.find(i => i.product_id === productId);
+  // Productos de la categoría Desayunos se personalizan antes de agregar
+  if (product.category === 'Desayunos') { openDesayunoModal(product); return; }
+  const existing = cart.find(i => i.product_id === productId && !i.detalle);
   if (existing) {
     existing.quantity++;
   } else {
@@ -1021,17 +1023,100 @@ function addToCart(productId) {
   scheduleAccountSave();
 }
 
-function changeQty(productId, delta) {
-  const item = cart.find(i => i.product_id === productId);
+// ─── Desayuno personalizable ──────────────────────────
+const DESAYUNO_OPC = {
+  mantequilla: { titulo: 'Mantequilla', def: 'con', opciones: [
+    { k: 'con', label: 'Con mantequilla', extra: 0 }, { k: 'sin', label: 'Sin mantequilla', extra: 0 } ] },
+  huevo: { titulo: 'Huevo', def: 'normal', opciones: [
+    { k: 'normal', label: 'Huevo normal', extra: 0 }, { k: 'alino', label: 'Huevo con aliño', extra: 0 } ] },
+  queso: { titulo: 'Queso', def: 'con', opciones: [
+    { k: 'con', label: 'Con queso', extra: 0 }, { k: 'sin', label: 'Sin queso', extra: 0 } ] },
+  bebida: { titulo: 'Bebida', def: 'americano', opciones: [
+    { k: 'americano', label: 'Americano', extra: 0 },
+    { k: 'cafe_leche', label: 'Café en leche', extra: 0 },
+    { k: 'chocolate', label: 'Chocolate', extra: 500 },
+    { k: 'chocolate_leche', label: 'Chocolate en leche', extra: 1000 },
+    { k: 'capuccino', label: 'Capuccino', extra: 1000 },
+    { k: 'capuccino_sabor', label: 'Capuccino de sabor', extra: 1500 } ] },
+};
+let _desayunoProd = null, _desayunoSel = {};
+
+function openDesayunoModal(product) {
+  _desayunoProd = product;
+  _desayunoSel = {};
+  for (const g in DESAYUNO_OPC) _desayunoSel[g] = DESAYUNO_OPC[g].def;
+  renderDesayunoOpts();
+  openModal('modal-desayuno');
+}
+
+function renderDesayunoOpts() {
+  const body = document.getElementById('modal-desayuno-body');
+  if (!body) return;
+  body.innerHTML = Object.entries(DESAYUNO_OPC).map(([g, cfg]) => `
+    <div style="margin-bottom:18px">
+      <div style="font-weight:800;margin-bottom:8px;font-size:15px">${cfg.titulo}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        ${cfg.opciones.map(o => {
+          const act = _desayunoSel[g] === o.k;
+          return `<button onclick="selDesayuno('${g}','${o.k}')"
+            style="flex:1;min-width:130px;padding:12px 10px;border-radius:12px;cursor:pointer;font-weight:700;font-size:14px;
+                   border:2px solid ${act ? 'var(--primary)' : 'var(--border)'};
+                   background:${act ? 'var(--primary)' : '#fff'};color:${act ? '#fff' : 'var(--text)'}">
+            ${o.label}${o.extra ? ` <span style="font-size:12px;opacity:.85">+${fmt(o.extra)}</span>` : ''}
+          </button>`;
+        }).join('')}
+      </div>
+    </div>`).join('');
+  actualizarTotalDesayuno();
+}
+
+function selDesayuno(grupo, k) {
+  _desayunoSel[grupo] = k;
+  renderDesayunoOpts();
+}
+
+function _desayunoExtra() {
+  const beb = DESAYUNO_OPC.bebida.opciones.find(o => o.k === _desayunoSel.bebida);
+  return beb ? beb.extra : 0;
+}
+
+function actualizarTotalDesayuno() {
+  const total = (_desayunoProd ? _desayunoProd.price : 12000) + _desayunoExtra();
+  const el = document.getElementById('des-total');
+  if (el) el.textContent = fmt(total);
+}
+
+function _desayunoDetalle() {
+  const lbl = (g) => DESAYUNO_OPC[g].opciones.find(o => o.k === _desayunoSel[g])?.label || '';
+  return `${lbl('mantequilla')}, ${lbl('huevo')}, ${lbl('queso')}, Bebida: ${lbl('bebida')}`;
+}
+
+function confirmarDesayuno() {
+  if (!_desayunoProd) return;
+  const price = _desayunoProd.price + _desayunoExtra();
+  cart.push({
+    product_id: _desayunoProd.id,
+    product_name: _desayunoProd.name,
+    price, originalPrice: price, quantity: 1,
+    detalle: _desayunoDetalle()
+  });
+  closeModal('modal-desayuno');
+  renderCart();
+  scheduleAccountSave();
+  toast('Desayuno agregado ✓', 'success');
+}
+
+function changeQty(idx, delta) {
+  const item = cart[idx];
   if (!item) return;
   item.quantity += delta;
-  if (item.quantity <= 0) cart = cart.filter(i => i.product_id !== productId);
+  if (item.quantity <= 0) cart.splice(idx, 1);
   renderCart();
   scheduleAccountSave();
 }
 
-function removeFromCart(productId) {
-  cart = cart.filter(i => i.product_id !== productId);
+function removeFromCart(idx) {
+  cart.splice(idx, 1);
   renderCart();
   scheduleAccountSave();
 }
@@ -1210,28 +1295,30 @@ function renderCart() {
     return;
   }
   payPanel.style.display = 'flex';
-  container.innerHTML = cart.map(item => {
+  container.innerHTML = cart.map((item, idx) => {
     const isDiscounted = item.originalPrice && item.price < item.originalPrice;
     const priceHtml = isDiscounted
       ? `<span style="text-decoration:line-through;color:#94a3b8;font-size:11px">${fmt(item.originalPrice)}</span> <span style="color:var(--primary);font-weight:700">${fmt(item.price)}</span>`
       : `${fmt(item.price)}`;
+    const detalle = item.detalle ? `<div class="cart-item-price" style="color:#64748b;font-size:11px;white-space:normal">${item.detalle}</div>` : '';
     return `
     <div class="cart-item">
       <div style="flex:1;min-width:0">
         <div class="cart-item-name">${item.product_name}</div>
         <div class="cart-item-price">${priceHtml} c/u</div>
+        ${detalle}
       </div>
-      <button onclick="editItemPrice(${item.product_id})" title="Modificar precio"
+      <button onclick="editItemPrice(${idx})" title="Modificar precio"
         style="background:none;border:1px dashed var(--border);border-radius:6px;padding:3px 7px;font-size:13px;cursor:pointer;color:var(--text-muted);margin-right:4px;flex-shrink:0"
         onmouseover="this.style.borderColor='var(--primary)';this.style.color='var(--primary)'"
         onmouseout="this.style.borderColor='var(--border)';this.style.color='var(--text-muted)'">✏️</button>
       <div class="qty-controls">
-        <button class="qty-btn" onclick="changeQty(${item.product_id}, -1)">−</button>
+        <button class="qty-btn" onclick="changeQty(${idx}, -1)">−</button>
         <span class="qty-val">${item.quantity}</span>
-        <button class="qty-btn" onclick="changeQty(${item.product_id}, 1)">+</button>
+        <button class="qty-btn" onclick="changeQty(${idx}, 1)">+</button>
       </div>
       <div class="cart-item-sub">${fmt(item.price * item.quantity)}</div>
-      <button class="cart-remove" onclick="removeFromCart(${item.product_id})">×</button>
+      <button class="cart-remove" onclick="removeFromCart(${idx})">×</button>
     </div>
   `}).join('');
 
@@ -1354,7 +1441,7 @@ async function confirmCobro() {
     try {
       const comNotes = [_consumo, _salsas ? `Salsas: ${_salsas}` : '', notes].filter(Boolean).join(' | ');
       const comanda = await api('POST', '/api/comandas', {
-        items: _cartSnapshot.map(i => ({ product_name: i.product_name, quantity: i.quantity })),
+        items: _cartSnapshot.map(i => ({ product_name: i.detalle ? `${i.product_name} (${i.detalle})` : i.product_name, quantity: i.quantity })),
         customer_name: _clienteNombre,
         notes: comNotes,
         terminal_id: _tid()
@@ -2158,7 +2245,7 @@ async function createComanda() {
 
   try {
     const comanda = await api('POST', '/api/comandas', {
-      items: cart.map(i => ({ product_name: i.product_name, quantity: i.quantity })),
+      items: cart.map(i => ({ product_name: i.detalle ? `${i.product_name} (${i.detalle})` : i.product_name, quantity: i.quantity })),
       customer_name,
       notes,
       terminal_id: _tid(),
@@ -3927,7 +4014,7 @@ async function deleteWorkerDocument(id) {
 // ═══════════════════════════════════════════════════════
 
 var _orderDiscount = { type: 'percent', value: 0 }; // type: 'percent' | 'fixed'
-var _editPriceProductId = null;
+var _editPriceIndex = null;
 
 // Total con descuento aplicado
 function getCartTotal() {
@@ -4025,10 +4112,10 @@ function clearOrderDiscount() {
 // ── POR ITEM ──────────────────────────────────────────
 
 // Abrir modal de edición de precio para un item
-function editItemPrice(productId) {
-  const item = cart.find(i => i.product_id === productId);
+function editItemPrice(idx) {
+  const item = cart[idx];
   if (!item) return;
-  _editPriceProductId = productId;
+  _editPriceIndex = idx;
   document.getElementById('edit-price-product-name').textContent = item.product_name;
   document.getElementById('edit-price-input').value = item.price;
   document.getElementById('edit-price-original').textContent = fmt(item.originalPrice || item.price);
@@ -4043,7 +4130,7 @@ function editItemPrice(productId) {
 
 // Aplicar nuevo precio del item
 function applyEditPrice() {
-  const item = cart.find(i => i.product_id === _editPriceProductId);
+  const item = cart[_editPriceIndex];
   if (!item) return;
   const newPrice = parseFloat(document.getElementById('edit-price-input').value);
   if (isNaN(newPrice) || newPrice < 0) { toast('Precio inválido', 'error'); return; }
@@ -4057,7 +4144,7 @@ function applyEditPrice() {
 
 // Aplicar % de descuento al item en el modal
 function applyItemDiscountPct(pct) {
-  const item = cart.find(i => i.product_id === _editPriceProductId);
+  const item = cart[_editPriceIndex];
   if (!item) return;
   const orig = item.originalPrice || item.price;
   const newPrice = Math.round(orig * (1 - pct / 100));
@@ -4071,7 +4158,7 @@ function applyItemDiscountPct(pct) {
 
 // Restablecer precio original del item
 function resetItemPrice() {
-  const item = cart.find(i => i.product_id === _editPriceProductId);
+  const item = cart[_editPriceIndex];
   if (!item) return;
   document.getElementById('edit-price-input').value = item.originalPrice || item.price;
   document.querySelectorAll('#modal-edit-price .disc-quick-btn').forEach(b => b.classList.remove('active'));

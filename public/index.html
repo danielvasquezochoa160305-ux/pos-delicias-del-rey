@@ -1563,6 +1563,23 @@
 </div>
 
 <!-- ═══ MODAL EDITAR PRECIO ═══ -->
+<!-- ═══ MODAL PERSONALIZAR DESAYUNO ═══ -->
+<div class="modal-overlay" id="modal-desayuno" onclick="closeModal('modal-desayuno')">
+  <div class="modal" onclick="event.stopPropagation()" style="max-width:500px">
+    <div class="modal-header">
+      <h3>🍳 Personalizar desayuno</h3>
+      <button class="modal-close" onclick="closeModal('modal-desayuno')">&times;</button>
+    </div>
+    <div class="modal-body" id="modal-desayuno-body" style="max-height:60vh;overflow-y:auto"></div>
+    <div class="modal-footer" style="flex-direction:column;gap:10px;align-items:stretch">
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:20px;font-weight:900">
+        <span>Total</span><span id="des-total" style="color:var(--primary)">$12.000</span>
+      </div>
+      <button class="btn btn-primary btn-lg" style="width:100%;padding:14px;font-size:17px" onclick="confirmarDesayuno()">Agregar al pedido ✓</button>
+    </div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="modal-edit-price" onclick="closeModal('modal-edit-price')">
   <div class="modal" onclick="event.stopPropagation()" style="max-width:340px">
     <div class="modal-header">
@@ -1956,6 +1973,6 @@
 <div class="toast" id="toast"></div>
 
 <script src="/js/transferencias.js?v=1"></script>
-<script src="/js/app.js?v=97"></script>
+<script src="/js/app.js?v=98"></script>
 </body>
 </html>
