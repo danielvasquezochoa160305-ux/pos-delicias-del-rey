@@ -193,7 +193,9 @@ function cerrarMonitor() {
 
 async function pollMonitor() {
   try {
-    _monitorComandas = (await api('GET', '/api/comandas?status=pendiente')) || [];
+    const todas = (await api('GET', '/api/comandas?status=pendiente')) || [];
+    // El monitor de cocina solo muestra comandas que incluyan un DESAYUNO
+    _monitorComandas = todas.filter(c => (c.items || []).some(i => /desayuno/i.test(i.product_name || '')));
     renderMonitor();
   } catch (e) { console.error('monitor:', e); }
 }
