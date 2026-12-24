@@ -951,8 +951,16 @@ async function irAbrirCaja() {
   setTimeout(() => openModal('modal-apertura'), 150);
 }
 
+// Categorías que SOLO se venden desde la terminal Cocina
+const CATEGORIAS_SOLO_COCINA = ['Jugos'];
+function _esCocina() { return !!(_terminal && _terminal.name === 'Cocina'); }
+function productosVisibles() {
+  if (_esCocina()) return allProducts;
+  return allProducts.filter(p => !CATEGORIAS_SOLO_COCINA.includes(p.category));
+}
+
 function renderCategories() {
-  const cats = ['Todos', ...new Set(allProducts.map(p => p.category))];
+  const cats = ['Todos', ...new Set(productosVisibles().map(p => p.category))];
   const container = document.getElementById('pos-categories');
   container.innerHTML = cats.map(c => {
     const bg = getCatColor(c);
@@ -977,7 +985,7 @@ document.getElementById('pos-search').addEventListener('input', function () {
 
 function renderProducts() {
   const grid = document.getElementById('pos-grid');
-  let filtered = allProducts;
+  let filtered = productosVisibles();
   if (activeCategory !== 'Todos') filtered = filtered.filter(p => p.category === activeCategory);
   if (posSearchTerm) filtered = filtered.filter(p => p.name.toLowerCase().includes(posSearchTerm));
 
