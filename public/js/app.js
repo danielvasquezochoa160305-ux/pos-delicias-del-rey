@@ -585,11 +585,12 @@ function renderTurnos(turnos) {
         const rango = abierto
           ? `${_horaCorta(t.opened_at)} · en curso`
           : `${_horaCorta(t.opened_at)} – ${_horaCorta(t.closed_at)}`;
+        const estacion = t.terminal_name ? `${t.terminal_icon || '🛒'} ${t.terminal_name} · ` : '';
         return `
         <div class="turno-row">
           <div class="turno-icon">${icono}</div>
           <div class="turno-info">
-            <div class="turno-name">${label} ${abierto ? '<span class="turno-badge-live">● ABIERTA</span>' : ''}</div>
+            <div class="turno-name">${estacion}${label} ${abierto ? '<span class="turno-badge-live">● ABIERTA</span>' : ''}</div>
             <div class="turno-sub">${rango} · ${t.ventas} ticket${t.ventas === 1 ? '' : 's'}</div>
           </div>
           <div class="turno-total">${fmt(t.total)}</div>

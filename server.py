@@ -1010,18 +1010,25 @@ def dashboard():
             WITH regs AS (
                 SELECT r.*,
                   (SELECT MIN(r2.opened_at) FROM cash_registers r2
-                     WHERE r2.opened_at > r.opened_at) AS next_open
+                     WHERE r2.opened_at > r.opened_at
+                       AND r2.terminal_id = r.terminal_id) AS next_open
                 FROM cash_registers r
                 WHERE date(r.opened_at) = date(?)
             )
-            SELECT id, opened_at, closed_at, status, notes, opening_balance,
+            SELECT regs.id, regs.opened_at, regs.closed_at, regs.status, regs.notes,
+              regs.opening_balance, regs.terminal_id,
+              COALESCE(t.name,'Punto de Venta') AS terminal_name,
+              COALESCE(t.icon,'🛒') AS terminal_icon,
               (SELECT COUNT(*) FROM sales s
-                 WHERE s.created_at >= regs.opened_at
+                 WHERE s.terminal_id = regs.terminal_id
+                   AND s.created_at >= regs.opened_at
                    AND (regs.next_open IS NULL OR s.created_at < regs.next_open)) AS ventas,
               (SELECT COALESCE(SUM(s.total),0) FROM sales s
-                 WHERE s.created_at >= regs.opened_at
+                 WHERE s.terminal_id = regs.terminal_id
+                   AND s.created_at >= regs.opened_at
                    AND (regs.next_open IS NULL OR s.created_at < regs.next_open)) AS total
-            FROM regs ORDER BY opened_at
+            FROM regs LEFT JOIN pos_terminals t ON t.id = regs.terminal_id
+            ORDER BY regs.opened_at
         """, (today,)).fetchall()
         turnos = rows_to_list(turnos_raw)
 
